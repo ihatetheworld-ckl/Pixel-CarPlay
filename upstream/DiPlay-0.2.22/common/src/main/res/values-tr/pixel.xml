@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_pixel_hotspot">Pixel 5 GHz erişim noktası (deneysel)</string>
+    <string name="settings_pixel_hotspot_description">Uygulama CarPlay için geçici bir 5 GHz ağı oluşturur ve bağlantı kesilince kapatır. Yeniden bağlanınca uygulanır.</string>
+</resources>

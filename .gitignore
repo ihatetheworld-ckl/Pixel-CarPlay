@@ -1,0 +1,19 @@
+downloads/
+artifacts/
+.DS_Store
+.toolchains/
+.private/
+
+# Credentials and installable packages stay outside source control.
+*.pk8
+*.p7b
+*.p12
+*.pfx
+*.pem
+*.key
+*.jks
+*.keystore
+.env
+.env.*
+*.apk
+*.aab

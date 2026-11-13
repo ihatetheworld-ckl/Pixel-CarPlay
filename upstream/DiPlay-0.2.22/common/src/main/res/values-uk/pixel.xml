@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_pixel_hotspot">Точка доступу Pixel 5 ГГц (експериментально)</string>
+    <string name="settings_pixel_hotspot_description">Програма створює тимчасову мережу 5 ГГц для CarPlay і закриває її після від’єднання. Діє після повторного підключення.</string>
+</resources>

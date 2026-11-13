@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_pixel_hotspot">Punto de acceso Pixel de 5 GHz (experimental)</string>
+    <string name="settings_pixel_hotspot_description">La app crea una red temporal de 5 GHz para CarPlay y la libera al desconectar. Se aplica al volver a conectar.</string>
+</resources>

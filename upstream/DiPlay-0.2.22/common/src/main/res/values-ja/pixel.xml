@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_pixel_hotspot">Pixel 5 GHz ホットスポット（実験的機能）</string>
+    <string name="settings_pixel_hotspot_description">CarPlay 用の一時的な 5 GHz ネットワークを作成し、切断時に解放します。再接続後に適用されます。</string>
+</resources>

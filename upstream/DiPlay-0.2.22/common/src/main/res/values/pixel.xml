@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_pixel_hotspot">Pixel 5 GHz hotspot (experimental)</string>
+    <string name="settings_pixel_hotspot_description">The app creates a temporary 5 GHz network for CarPlay and releases it on disconnect. Applies after reconnecting.</string>
+</resources>

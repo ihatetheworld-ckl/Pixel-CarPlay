@@ -1,0 +1,986 @@
+--- a/common/src/main/java/com/shilapi/xcertplay/AirPlayPersistence.kt
++++ b/common/src/main/java/com/shilapi/xcertplay/AirPlayPersistence.kt
+@@ -398,13 +398,13 @@
+         val stored = prefs.getString(KEY_WIRELESS_HOTSPOT_MODE, null)
+         val mode = WirelessHotspotMode.entries.firstOrNull { it.name == stored }
+             ?: WirelessHotspotMode.MANUAL
+-        val supported = if (mode == WirelessHotspotMode.LOCAL_ONLY_HOTSPOT) WirelessHotspotMode.MANUAL else mode
++        val supported = if (mode == WirelessHotspotMode.LOCAL_ONLY_HOTSPOT && !PixelCarPlayProfile.matches()) WirelessHotspotMode.MANUAL else mode
+         if (stored != supported.name) saveWirelessHotspotMode(context, supported)
+         return supported
+     }
+ 
+     fun saveWirelessHotspotMode(context: Context, mode: WirelessHotspotMode) {
+-        val supported = if (mode == WirelessHotspotMode.LOCAL_ONLY_HOTSPOT) WirelessHotspotMode.MANUAL else mode
++        val supported = if (mode == WirelessHotspotMode.LOCAL_ONLY_HOTSPOT && !PixelCarPlayProfile.matches()) WirelessHotspotMode.MANUAL else mode
+         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+             .putString(KEY_WIRELESS_HOTSPOT_MODE, supported.name)
+             .apply()
+--- a/common/src/main/java/com/shilapi/xcertplay/CarPlayHostActivity.kt
++++ b/common/src/main/java/com/shilapi/xcertplay/CarPlayHostActivity.kt
+@@ -851,6 +851,7 @@
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        PixelCarPlayProfile.applyDefaults(this)
+         if (CarPlayScreen.forwarded(this)) {
+             forwarded = true
+             return
+@@ -2017,6 +2018,19 @@
+ 
+     private fun buildContentView(): View {
+         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
++        if (PixelCarPlayProfile.matches()) {
++            ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
++                val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
++                val width = if (root.width > 0) root.width else resources.displayMetrics.widthPixels
++                val side = PixelCarPlayProfile.sideInset(width, cutout.left, cutout.right)
++                if (root.paddingLeft != side || root.paddingRight != side) {
++                    root.setPadding(side, 0, side, 0)
++                    appendLog("Pixel viewport: symmetric camera inset=$side windowWidth=$width")
++                }
++                insets
++            }
++            ViewCompat.requestApplyInsets(root)
++        }
+         val video = TextureView(this).apply {
+             isOpaque = false
+             surfaceTextureListener = textureListener
+@@ -2178,7 +2192,9 @@
+             fitPreparationContent()
+         }
+         ViewCompat.setOnApplyWindowInsetsListener(viewport) { _, insets ->
+-            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
++            val types = WindowInsetsCompat.Type.systemBars() or
++                (if (PixelCarPlayProfile.matches()) 0 else WindowInsetsCompat.Type.displayCutout())
++            val safe = insets.getInsets(types)
+             viewport.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+             viewport.post { updatePreparationLayout() }
+             insets
+@@ -4490,6 +4506,9 @@
+             setPadding(0, dp(8), 0, 0)
+         }
+         val modes = buildList {
++            if (PixelCarPlayProfile.matches()) {
++                add(WirelessHotspotMode.LOCAL_ONLY_HOTSPOT to getString(R.string.settings_pixel_hotspot))
++            }
+             add(WirelessHotspotMode.MANUAL to getString(R.string.settings_built_in_car_hotspot_recommended))
+             add(WirelessHotspotMode.WIFI_P2P to getString(R.string.wi_fi_p2p_5_ghz))
+             add(WirelessHotspotMode.EXISTING_WIFI to getString(R.string.existing_wifi_title))
+@@ -4731,7 +4750,8 @@
+ 
+     private fun hotspotModeLabel(mode: WirelessHotspotMode): String = when (mode) {
+         WirelessHotspotMode.WIFI_P2P -> getString(R.string.wi_fi_p2p_5_ghz)
+-        WirelessHotspotMode.LOCAL_ONLY_HOTSPOT -> getString(R.string.localonlyhotspot)
++        WirelessHotspotMode.LOCAL_ONLY_HOTSPOT -> getString(if (PixelCarPlayProfile.matches())
++            R.string.settings_pixel_hotspot else R.string.localonlyhotspot)
+         WirelessHotspotMode.MANUAL -> getString(R.string.manual_hotspot)
+         WirelessHotspotMode.EXISTING_WIFI -> getString(R.string.existing_wifi_title)
+     }
+@@ -5327,9 +5347,13 @@
+             callVoiceFilter = AirPlayPersistence.loadCallVoiceFilter(this),
+             callSpeakerphone = { AirPlayPersistence.loadCallSpeakerphone(this) },
+             // Only a SurfaceView honours release timestamps; smooth video always selects one.
+-            videoPacingDelayMillis = if (smoothVideo) smoothVideoDelayMillis(fps) else 0,
++            videoPacingDelayMillis = if (smoothVideo) {
++                if (PixelCarPlayProfile.matches()) PixelCarPlayProfile.INITIAL_VIDEO_DELAY_MILLIS
++                else smoothVideoDelayMillis(fps)
++            } else 0,
+             mainVideoFrameRate = fps,
+             vendorLowLatencyDecoder = AirPlayPersistence.loadLowLatencyDecoder(this),
++            dedicatedMainVideoOutput = PixelCarPlayProfile.matches(),
+             mtkDecoderTuningEnabled = AirPlayPersistence.loadMtkDecoderTuning(this),
+             navigationPromptAudioFocus = AirPlayPersistence.loadNavigationPromptAudioFocus(this),
+         )
+@@ -6511,6 +6535,10 @@
+     }
+ 
+     private fun attachSurface(surface: Surface) {
++        if (PixelCarPlayProfile.matches() && Build.VERSION.SDK_INT >= 30) {
++            runCatching { surface.setFrameRate(fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
++            window.attributes = window.attributes.apply { preferredRefreshRate = fps.toFloat() }
++        }
+         sink?.setSurface(SCREEN_TYPE_MAIN, surface)
+         if (AirPlayPersistence.loadClusterMapEnabled(this)) {
+             if (clusterOutputReady()) clusterSurface?.let { sink?.setSurface(SCREEN_TYPE_ALT, it) }
+--- a/common/src/main/java/com/shilapi/xcertplay/DiPlayActivity.kt
++++ b/common/src/main/java/com/shilapi/xcertplay/DiPlayActivity.kt
+@@ -375,6 +375,7 @@
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        PixelCarPlayProfile.applyDefaults(this)
+         // Back on the home page finishes this activity while the session runs on, so the icon lands here.
+         if (savedInstanceState == null && isLauncherIntent(intent) && CarPlayBackgroundSession.hasSession()) {
+             openProjection(); finish(); return
+@@ -414,6 +415,7 @@
+             ?: if (setupError == null && SetupGuide.shouldOpenOnLaunch(SetupGuide.seen(this),
+                     DiPlayPreferences.phoneAddress(this) != null)) "setup" else "home"
+         render()
++        handlePixelAdbSetup(intent)
+         scheduleAutomaticVehicleValidation()
+         handleWirelessRecovery()
+         if (consumeBluetoothAutoConnectIntent(intent)) {
+@@ -440,6 +442,7 @@
+             page = "home"; render(); openProjection(); return
+         }
+         page = requestedPage(intent) ?: "home"; render()
++        handlePixelAdbSetup(intent)
+         automaticVehicleValidationStarted = false
+         scheduleAutomaticVehicleValidation()
+         handleWirelessRecovery()
+@@ -451,6 +454,26 @@
+             handler.post { connect(true) }
+         }
+     }
++    /** Explicit USB setup command for this local debug build; never requested in the background. */
++    private fun handlePixelAdbSetup(intent: Intent) {
++        if (!PixelCarPlayProfile.matches() ||
++            applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0 ||
++            intent.action != "com.shihab.diplay.pixeltest.AUTHORIZE_LOCAL_ADB") return
++        Thread({
++            val access = runCatching {
++                com.shilapi.xcertplay.adb.LocalAdb(com.shilapi.xcertplay.adb.AdbKeys.load(applicationContext)).use {
++                    it.connect(mayAsk = true)
++                }
++            }.getOrNull()
++            Log.i("Pixel-CarPlay", "Local ADB authorization=$access")
++            runOnUiThread {
++                if (!isFinishing && !isDestroyed) toast(getString(
++                    if (access == com.shilapi.xcertplay.adb.LocalAdb.Access.READY) R.string.adb_access_ready
++                    else R.string.adb_not_approved))
++            }
++        }, "pixel-adb-authorize").start()
++    }
++
+     private fun consumeBluetoothAutoConnectIntent(intent: Intent): Boolean {
+         val requested = intent.getStringExtra(PhoneBluetoothReceiver.EXTRA_AUTO_CONNECT) == PhoneBluetoothReceiver.launchToken
+         intent.removeExtra(PhoneBluetoothReceiver.EXTRA_AUTO_CONNECT)
+@@ -948,7 +971,8 @@
+         val connectionHint = when (AirPlayPersistence.loadWirelessHotspotMode(this)) {
+             WirelessHotspotMode.EXISTING_WIFI -> getString(R.string.existing_wifi_hint)
+             WirelessHotspotMode.MANUAL -> getString(R.string.hotspot_hint_manual)
+-            WirelessHotspotMode.LOCAL_ONLY_HOTSPOT -> getString(R.string.hotspot_hint_local)
++            WirelessHotspotMode.LOCAL_ONLY_HOTSPOT -> getString(if (PixelCarPlayProfile.matches())
++                R.string.settings_pixel_hotspot_description else R.string.hotspot_hint_local)
+             else -> getString(R.string.hotspot_hint_p2p)
+         }
+         homeConnectionHint = if (compact) null else label(connectionHint, 15, MUTED).apply { setPadding(0, dp(14), 0, 0) }
+@@ -3515,13 +3539,18 @@
+ 
+     private fun wirelessLinkControls(parent: LinearLayout) {
+         val mode = if (pendingCarHotspotSetup) WirelessHotspotMode.MANUAL else AirPlayPersistence.loadWirelessHotspotMode(this)
+-        val modes = listOf(WirelessHotspotMode.MANUAL, WirelessHotspotMode.WIFI_P2P, WirelessHotspotMode.EXISTING_WIFI)
+-        val titles = listOf(getString(R.string.settings_built_in_car_hotspot_recommended), getString(R.string.wifi_direct), getString(R.string.existing_wifi_title))
+-        val descriptions = listOf(
++        val modes = mutableListOf(WirelessHotspotMode.MANUAL, WirelessHotspotMode.WIFI_P2P, WirelessHotspotMode.EXISTING_WIFI)
++        val titles = mutableListOf(getString(R.string.settings_built_in_car_hotspot_recommended), getString(R.string.wifi_direct), getString(R.string.existing_wifi_title))
++        val descriptions = mutableListOf(
+             getString(R.string.hotspot_mode_manual_desc),
+             getString(R.string.hotspot_mode_p2p_desc),
+             getString(R.string.existing_wifi_description)
+         )
++        if (PixelCarPlayProfile.matches()) {
++            modes.add(WirelessHotspotMode.LOCAL_ONLY_HOTSPOT)
++            titles.add(getString(R.string.settings_pixel_hotspot))
++            descriptions.add(getString(R.string.settings_pixel_hotspot_description))
++        }
+         val wide = resources.configuration.screenWidthDp >= 850
+         val choices = if (wide) row().apply { gravity = Gravity.TOP } else column()
+         parent.addView(choices)
+@@ -5670,11 +5699,10 @@
+         })
+     }
+ 
+-    // The CarPlay menu's slider also saves the steps between 30 and 60 fps. Such a rate is listed as it is, so the
+-    // row shows the rate in use and 30 or 60 can still be chosen from it.
++    // Preserve intermediate rates, while keeping every entry within the supported range.
+     private fun frameRateControl(parent: LinearLayout) {
+         val current = AirPlayPersistence.loadFps(this)
+-        val rates = listOf(30, current, 60).distinct()
++        val rates = listOf(30, 60, current).distinct().sorted()
+         val labels = rates.map {
+             when (it) {
+                 30 -> getString(R.string.s_30_fps_lighter_load)
+--- /dev/null
++++ b/common/src/main/java/com/shilapi/xcertplay/PixelCarPlayProfile.kt
+@@ -0,0 +1,54 @@
++package com.shilapi.xcertplay
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.Canvas
++import android.os.Build
++import androidx.core.content.ContextCompat
++import com.shilapi.xcertplay.host.R
++import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
++import java.io.ByteArrayOutputStream
++
++/** Local Pixel 9 Pro experiment. Existing preferences remain editable after first launch. */
++internal object PixelCarPlayProfile {
++    const val INITIAL_VIDEO_DELAY_MILLIS = 50
++    fun matches(device: String = Build.DEVICE): Boolean = device == "caiman"
++
++    // A centred rectangular viewport clears the camera and both physical rounded ends.
++    // The video and gesture layers share these bounds, preserving touch coordinates.
++    fun sideInset(windowWidth: Int, cutoutLeft: Int, cutoutRight: Int): Int =
++        maxOf(0, cutoutLeft, cutoutRight).coerceAtMost(windowWidth.coerceAtLeast(0) / 4)
++
++    fun applyDefaults(context: Context) {
++        if (!matches()) return
++        val profile = context.getSharedPreferences("pixel_carplay_profile", Context.MODE_PRIVATE)
++        if (profile.getBoolean("initialized_pixel60_v1", false)) return
++        AirPlayPersistence.saveFps(context, 60)
++        AirPlayPersistence.saveDisplayScalePercent(context, 60)
++        AirPlayPersistence.saveWidthPhysicalMm(context, 180)
++        AirPlayPersistence.saveMediaBufferMillis(context, wireless = true, millis = 1000)
++        AirPlayPersistence.saveMediaBufferMillis(context, wireless = false, millis = 300)
++        AirPlayPersistence.saveWirelessHotspotMode(context, WirelessHotspotMode.WIFI_P2P)
++        // Channel 44 was rejected on this Pixel; 149 has established a verified 5 GHz group.
++        AirPlayPersistence.saveWifiP2pPreferredChannel(context, 149)
++        AirPlayPersistence.saveDirectVideoOutput(context, true)
++        AirPlayPersistence.saveSmoothVideo(context, true)
++        AirPlayPersistence.saveFpsCounter(context, false)
++        AirPlayPersistence.saveManufacturer(context, "Google")
++        AirPlayPersistence.saveModel(context, "Pixel 9 Pro")
++        AirPlayPersistence.saveOemLabel(context, "Pixel")
++        runCatching {
++            val icon = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
++            ContextCompat.getDrawable(context, R.drawable.ic_carplay)?.let { drawable ->
++                drawable.setBounds(0, 0, icon.width, icon.height)
++                drawable.draw(Canvas(icon))
++                ByteArrayOutputStream().use { output ->
++                    icon.compress(Bitmap.CompressFormat.PNG, 100, output)
++                    AirPlayPersistence.saveCustomAirPlayIcon(context, output.toByteArray())
++                }
++            }
++            icon.recycle()
++        }
++        profile.edit().putBoolean("initialized_pixel60_v1", true).apply()
++    }
++}
+--- a/common/src/main/java/com/shilapi/xcertplay/settings/ConnectionSettingsSection.kt
++++ b/common/src/main/java/com/shilapi/xcertplay/settings/ConnectionSettingsSection.kt
+@@ -3,6 +3,7 @@
+ import android.content.Context
+ import android.os.Build
+ import com.shilapi.xcertplay.host.R
++import com.shilapi.xcertplay.PixelCarPlayProfile
+ import com.shilapi.xcertplay.orchestration.MfiTarget
+ import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
+ 
+@@ -49,6 +50,9 @@
+     ): SettingsWidgets.ChoiceRowResult<WirelessHotspotMode> {
+         // The car hotspot keeps the radio on one channel; Wi-Fi Direct shares it with the car's network search.
+         val modes = buildList {
++            if (PixelCarPlayProfile.matches()) {
++                add(WirelessHotspotMode.LOCAL_ONLY_HOTSPOT to context.getString(R.string.settings_pixel_hotspot))
++            }
+             add(WirelessHotspotMode.MANUAL to context.getString(R.string.settings_built_in_car_hotspot_recommended))
+             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                 add(WirelessHotspotMode.WIFI_P2P to context.getString(R.string.wi_fi_p2p_5_ghz))
+--- /dev/null
++++ b/common/src/main/res/values-ar/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">نقطة اتصال Pixel بتردد 5 GHz (تجريبي)</string>
++    <string name="settings_pixel_hotspot_description">ينشئ التطبيق شبكة CarPlay مؤقتة بتردد 5 GHz ويغلقها عند قطع الاتصال. يسري بعد إعادة الاتصال.</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values-es/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Punto de acceso Pixel de 5 GHz (experimental)</string>
++    <string name="settings_pixel_hotspot_description">La app crea una red temporal de 5 GHz para CarPlay y la libera al desconectar. Se aplica al volver a conectar.</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values-it/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Hotspot Pixel a 5 GHz (sperimentale)</string>
++    <string name="settings_pixel_hotspot_description">L’app crea una rete temporanea a 5 GHz per CarPlay e la chiude alla disconnessione. Si applica alla riconnessione.</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values-ja/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Pixel 5 GHz ホットスポット（実験的機能）</string>
++    <string name="settings_pixel_hotspot_description">CarPlay 用の一時的な 5 GHz ネットワークを作成し、切断時に解放します。再接続後に適用されます。</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values-ko/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Pixel 5 GHz 핫스팟 (실험 기능)</string>
++    <string name="settings_pixel_hotspot_description">CarPlay용 임시 5 GHz 네트워크를 만들고 연결 해제 시 종료합니다. 다시 연결하면 적용됩니다.</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values-ru/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Точка доступа Pixel 5 ГГц (экспериментально)</string>
++    <string name="settings_pixel_hotspot_description">Приложение создаёт временную сеть 5 ГГц для CarPlay и закрывает её при отключении. Действует после переподключения.</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values-tr/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Pixel 5 GHz erişim noktası (deneysel)</string>
++    <string name="settings_pixel_hotspot_description">Uygulama CarPlay için geçici bir 5 GHz ağı oluşturur ve bağlantı kesilince kapatır. Yeniden bağlanınca uygulanır.</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values-uk/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Точка доступу Pixel 5 ГГц (експериментально)</string>
++    <string name="settings_pixel_hotspot_description">Програма створює тимчасову мережу 5 ГГц для CarPlay і закриває її після від’єднання. Діє після повторного підключення.</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values-zh-rCN/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Pixel 5 GHz 热点（实验性）</string>
++    <string name="settings_pixel_hotspot_description">由应用建立临时的 5 GHz CarPlay 网络，断开时释放。重新连接后生效。</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values-zh-rTW/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Pixel 5 GHz 熱點（實驗性）</string>
++    <string name="settings_pixel_hotspot_description">由應用程式建立暫時的 5 GHz CarPlay 網路，斷線時釋放。重新連線後生效。</string>
++</resources>
+--- /dev/null
++++ b/common/src/main/res/values/pixel.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="settings_pixel_hotspot">Pixel 5 GHz hotspot (experimental)</string>
++    <string name="settings_pixel_hotspot_description">The app creates a temporary 5 GHz network for CarPlay and releases it on disconnect. Applies after reconnecting.</string>
++</resources>
+--- a/common/src/test/java/com/shilapi/xcertplay/CarPlayVideoSurfaceTest.kt
++++ b/common/src/test/java/com/shilapi/xcertplay/CarPlayVideoSurfaceTest.kt
+@@ -82,7 +82,7 @@
+     @Test fun smoothVideoDelayCoversThreeFramesPlusAMargin() {
+         assertEquals(90, smoothVideoDelayMillis(60))
+         assertEquals(140, smoothVideoDelayMillis(30))
+-        assertEquals(90, smoothVideoDelayMillis(120)) // clamped to the 60 fps the stream tops out at
++        assertEquals(90, smoothVideoDelayMillis(120))
+         assertEquals(140, smoothVideoDelayMillis(0))
+     }
+ 
+--- a/common/src/test/java/com/shilapi/xcertplay/FrameRateSettingTest.kt
++++ b/common/src/test/java/com/shilapi/xcertplay/FrameRateSettingTest.kt
+@@ -30,7 +30,7 @@
+             row.text.toString())
+     }
+ 
+-    @Test fun thirtyAndSixtyStayTheOnlyChoicesOtherwise() {
++    @Test fun normalRatesCanBeChosenWithoutLosingThirty() {
+         AirPlayPersistence.saveFps(activity, 60)
+         val row = row()
+         assertEquals("${activity.getString(R.string.frame_rate)} · ${activity.getString(R.string.s_60_fps_smoother_motion)}",
+@@ -38,6 +38,16 @@
+         assertEquals(listOf(activity.getString(R.string.s_30_fps_lighter_load),
+             activity.getString(R.string.s_60_fps_smoother_motion)), choose(row, 0))
+         assertEquals(30, AirPlayPersistence.loadFps(activity))
++    }
++
++    @Test fun anOldExperimentalPreferenceCannotExposeUnsupportedRates() {
++        activity.getSharedPreferences("xcertplay_airplay", 0).edit()
++            .putInt("display_fps", 120).commit()
++        val row = row()
++        assertEquals(60, AirPlayPersistence.loadFps(activity))
++        assertEquals(listOf(activity.getString(R.string.s_30_fps_lighter_load),
++            activity.getString(R.string.s_60_fps_smoother_motion)), choose(row, 1))
++        assertEquals(60, AirPlayPersistence.loadFps(activity))
+     }
+ 
+     private fun row(): Button {
+--- a/common/src/test/java/com/shilapi/xcertplay/LocalOnlyHotspotManagerTest.kt
++++ b/common/src/test/java/com/shilapi/xcertplay/LocalOnlyHotspotManagerTest.kt
+@@ -16,6 +16,7 @@
+ import org.robolectric.annotation.Implements
+ import org.robolectric.shadow.api.Shadow
+ import org.robolectric.shadows.ShadowWifiManager
++import org.robolectric.shadows.ShadowBuild
+ import java.util.concurrent.CountDownLatch
+ import java.util.concurrent.Executors
+ import java.util.concurrent.TimeUnit
+@@ -27,6 +28,16 @@
+ class LocalOnlyHotspotManagerTest {
+     @Test fun cancelledStartupStillClosesALateSystemReservation() = lateReservation(cancel = true)
+     @Test fun timedOutStartupStillClosesALateSystemReservation() = lateReservation(cancel = false)
++
++    @Test @Config(sdk = [33])
++    fun pixelRequestsItsVerifiedFiveGhzChannelAndClosesLateReservations() {
++        ShadowBuild.setDevice("caiman")
++        val radio = shadowOf(RuntimeEnvironment.getApplication().getSystemService(WifiManager::class.java)) as Radio
++        lateReservation(cancel = true)
++        assertEquals(1, radio.customRequests)
++        assertEquals(0, radio.standardRequests)
++        assertEquals(149, radio.configuration!!.javaClass.getMethod("getChannel").invoke(radio.configuration))
++    }
+ 
+     @Test @Config(sdk = [33])
+     fun android13RequestsFiveGhzAndClosesLateCustomReservation() {
+@@ -53,6 +64,7 @@
+     private fun lateReservation(cancel: Boolean) {
+         val context = RuntimeEnvironment.getApplication()
+         val radio = shadowOf(context.getSystemService(WifiManager::class.java)) as Radio
++        radio.requested = CountDownLatch(1)
+         val manager = LocalOnlyHotspotManager(context)
+         val worker = Executors.newSingleThreadExecutor()
+         try {
+@@ -73,7 +85,7 @@
+ 
+     @Implements(WifiManager::class)
+     class Radio : ShadowWifiManager() {
+-        val requested = CountDownLatch(1)
++        var requested = CountDownLatch(1)
+         lateinit var callback: WifiManager.LocalOnlyHotspotCallback
+         lateinit var handler: Handler
+         var customRequests = 0
+--- /dev/null
++++ b/common/src/test/java/com/shilapi/xcertplay/PixelCarPlayLayoutTest.kt
+@@ -0,0 +1,72 @@
++package com.shilapi.xcertplay
++
++import android.content.res.Configuration
++import android.graphics.Bitmap
++import android.graphics.Canvas
++import android.graphics.Rect
++import android.os.Handler
++import android.view.View
++import androidx.core.graphics.Insets
++import androidx.core.view.ViewCompat
++import androidx.core.view.DisplayCutoutCompat
++import androidx.core.view.WindowInsetsCompat
++import com.shilapi.xcertplay.airplay.AirPlayIdentity
++import java.io.File
++import java.util.concurrent.ExecutorService
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.Robolectric
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++import org.robolectric.shadows.ShadowBuild
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [29])
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++class PixelCarPlayLayoutTest {
++    @Test fun cameraMarginsKeepVideoAndTouchesAlignedAtLargeFontInBothWindowSizes() {
++        ShadowBuild.setDevice("caiman")
++        for ((width, height, cutout) in listOf(Triple(2856, 1280, 204), Triple(1600, 720, 114))) {
++            val activity = Robolectric.buildActivity(CarPlayHostActivity::class.java).get()
++            fun field(name: String) = CarPlayHostActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
++            try {
++                val config = Configuration(activity.resources.configuration).apply { fontScale = 1.3f }
++                @Suppress("DEPRECATION")
++                activity.resources.updateConfiguration(config, activity.resources.displayMetrics)
++                field("airPlayIdentity").set(activity, AirPlayIdentity.generate())
++                val method = CarPlayHostActivity::class.java.getDeclaredMethod("buildContentView").apply { isAccessible = true }
++                val root = method.invoke(activity) as View
++                fun layout() {
++                    root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
++                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
++                    root.layout(0, 0, width, height)
++                }
++                layout()
++                ViewCompat.dispatchApplyWindowInsets(root, WindowInsetsCompat.Builder()
++                    .setDisplayCutout(DisplayCutoutCompat(Rect(cutout, 0, 0, 0),
++                        listOf(Rect(0, height / 2 - 55, cutout, height / 2 + 55))))
++                    .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(cutout, 0, 0, 0)).build())
++                layout()
++                val video = field("videoView").get(activity) as View
++                val touch = field("gestureOverlay").get(activity) as View
++                assertEquals(cutout, video.left)
++                assertEquals(width - 2 * cutout, video.width)
++                assertEquals(video.left, touch.left)
++                assertEquals(video.width, touch.width)
++                assertEquals(video.height, touch.height)
++                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
++                root.draw(Canvas(bitmap))
++                val output = File("build/reports/pixel-layout/large-font-${width}x${height}.png")
++                output.parentFile.mkdirs()
++                output.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
++                bitmap.recycle()
++            } finally {
++                (field("mainHandler").get(activity) as Handler).removeCallbacksAndMessages(null)
++                (field("teardownExecutor").get(activity) as ExecutorService).shutdownNow()
++                (field("airPlayCommandExecutor").get(activity) as ExecutorService).shutdownNow()
++            }
++        }
++    }
++}
+--- /dev/null
++++ b/common/src/test/java/com/shilapi/xcertplay/PixelCarPlayProfileTest.kt
+@@ -0,0 +1,49 @@
++package com.shilapi.xcertplay
++
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.annotation.Config
++import org.robolectric.shadows.ShadowBuild
++import com.shilapi.xcertplay.orchestration.WirelessHotspotMode
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [33], manifest = Config.NONE)
++class PixelCarPlayProfileTest {
++    @Test fun stableSixtyProfileMigratesOnceAndThenPreservesUserAdjustments() {
++        ShadowBuild.setDevice("caiman")
++        val context = RuntimeEnvironment.getApplication()
++        context.getSharedPreferences("pixel_carplay_profile", 0).edit()
++            .putBoolean("initialized_v1", true).commit()
++        AirPlayPersistence.saveFps(context, 120)
++        AirPlayPersistence.saveWirelessHotspotMode(context, WirelessHotspotMode.LOCAL_ONLY_HOTSPOT)
++        PixelCarPlayProfile.applyDefaults(context)
++        assertEquals(60, AirPlayPersistence.loadFps(context))
++        assertEquals(WirelessHotspotMode.WIFI_P2P, AirPlayPersistence.loadWirelessHotspotMode(context))
++        assertTrue(AirPlayPersistence.loadSmoothVideo(context))
++        assertTrue(AirPlayPersistence.loadDirectVideoOutput(context))
++        assertEquals(1000, AirPlayPersistence.loadMediaBufferMillis(context, wireless = true))
++        AirPlayPersistence.saveFps(context, 30)
++        AirPlayPersistence.saveSmoothVideo(context, false)
++        PixelCarPlayProfile.applyDefaults(context)
++        assertEquals(30, AirPlayPersistence.loadFps(context))
++        assertFalse(AirPlayPersistence.loadSmoothVideo(context))
++    }
++
++    @Test fun profileOnlyMatchesTheIntendedPixel() {
++        assertTrue(PixelCarPlayProfile.matches("caiman"))
++        assertFalse(PixelCarPlayProfile.matches("cheetah"))
++        assertFalse(PixelCarPlayProfile.matches("geely_fx11"))
++    }
++
++    @Test fun bothLandscapeRotationsClearCameraAndKeepTouchViewportCentred() {
++        assertEquals(204, PixelCarPlayProfile.sideInset(2856, 204, 0))
++        assertEquals(204, PixelCarPlayProfile.sideInset(2856, 0, 204))
++        assertEquals(2448, 2856 - 2 * PixelCarPlayProfile.sideInset(2856, 204, 0))
++        assertEquals(0, PixelCarPlayProfile.sideInset(2856, 0, 0))
++        assertEquals(100, PixelCarPlayProfile.sideInset(400, 204, 0))
++    }
++
++}
+--- a/mobile/build.gradle.kts
++++ b/mobile/build.gradle.kts
+@@ -17,7 +17,7 @@
+         applicationId = "com.shihab.diplay"
+         minSdk = 24
+         targetSdk = 37
+-        versionCode = 41
++        versionCode = 42
+         versionName = "0.2.22"
+ 
+     }
+@@ -39,8 +39,8 @@
+ 
+     buildTypes {
+         debug {
+-            applicationIdSuffix = ".hudtest"
+-            versionNameSuffix = "-hud-test"
++            applicationIdSuffix = ".pixeltest"
++            versionNameSuffix = "-pixel60-v1"
+         }
+         release {
+             optimization {
+--- a/mobile/src/debug/AndroidManifest.xml
++++ b/mobile/src/debug/AndroidManifest.xml
+@@ -1,7 +1,7 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+     <uses-permission android:name="android.permission.BYDAUTO_INSTRUMENT_COMMON" />
+ <queries><package android:name="com.byd.clusterdebug" /></queries>
+-    <application android:label="DiPlay HUD Test" tools:replace="android:label">
++    <application android:label="@string/pixel_app_name" tools:replace="android:label">
+     <receiver android:name="com.shilapi.xcertplay.hud.StarterBridgeReceiver" android:exported="true" android:permission="android.permission.DUMP" />
+     <activity android:name="com.shilapi.xcertplay.hud.StandaloneHudDemoActivity" android:exported="true" android:permission="android.permission.DUMP" />
+     </application></manifest>
+--- a/mobile/src/main/AndroidManifest.xml
++++ b/mobile/src/main/AndroidManifest.xml
+@@ -7,7 +7,7 @@
+         android:fullBackupContent="@xml/backup_rules"
+         android:dataExtractionRules="@xml/data_extraction_rules"
+         android:icon="@drawable/ic_carplay"
+-        android:label="@string/app_name"
++        android:label="@string/pixel_app_name"
+         android:localeConfig="@xml/locales_config"
+         android:roundIcon="@drawable/ic_carplay"
+         android:supportsRtl="true"
+@@ -17,6 +17,13 @@
+         <meta-data
+             android:name="android.allow_multiple_resumed_activities"
+             android:value="true" />
++
++        <activity android:name="com.shilapi.xcertplay.CarPlayHostActivity"
++            android:screenOrientation="sensorLandscape"
++            tools:replace="android:screenOrientation" />
++        <activity android:name="com.shilapi.xcertplay.SameTaskCarPlayHostActivity"
++            android:screenOrientation="sensorLandscape"
++            tools:replace="android:screenOrientation" />
+ 
+         <!-- Based on the split-screen metadata declared by DiLink system apps. -->
+         <meta-data
+--- /dev/null
++++ b/mobile/src/main/res/values/pixel.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="pixel_app_name" translatable="false">Pixel CarPlay</string>
++</resources>
+--- a/shared/src/main/java/com/shilapi/xcertplay/airplay/AirPlayDisplaySettings.kt
++++ b/shared/src/main/java/com/shilapi/xcertplay/airplay/AirPlayDisplaySettings.kt
+@@ -13,9 +13,10 @@
+ /** User-adjustable display values with the same stepped ranges used by the settings UI. */
+ object AirPlayDisplaySettings {
+     const val MIN_FPS = 30
++    // Experimental receiver capability; the iPhone still chooses its actual output rate.
+     const val MAX_FPS = 60
+     const val FPS_STEP = 5
+-    const val DEFAULT_FPS = MAX_FPS
++    const val DEFAULT_FPS = 60
+ 
+     const val MIN_WIDTH_PHYSICAL_MM = 100
+     const val MAX_WIDTH_PHYSICAL_MM = 400
+--- a/shared/src/main/java/com/shilapi/xcertplay/media/AndroidMediaSink.kt
++++ b/shared/src/main/java/com/shilapi/xcertplay/media/AndroidMediaSink.kt
+@@ -217,6 +217,8 @@
+      * and hand decoded frames to the screen from a thread of their own.
+      */
+     private val vendorLowLatencyDecoder: Boolean = false,
++    /** Drain the main display independently of incoming frames, without vendor-specific keys. */
++    private val dedicatedMainVideoOutput: Boolean = false,
+     /** Opt-in MTK ACodec low-latency/no-reorder modes, with per-session automatic fallback. */
+     private val mtkDecoderTuningEnabled: Boolean = false,
+     /** Opt-in (#946): navigation prompts request duckable focus while the iPhone ducks audio. Needs [audioFocusEnabled]. */
+@@ -714,7 +716,8 @@
+         pacingDelayNanos = if (type == MAIN_SCREEN_TYPE && statsLabel == null) videoPacingDelayMillis * 1_000_000L else 0L,
+         operatingRate = videoOperatingRate(type, statsLabel, mainVideoFrameRate),
+         vendorLowLatency = vendorLowLatencyDecoder,
+-        dedicatedOutputThread = vendorLowLatencyDecoder,
++        dedicatedOutputThread = vendorLowLatencyDecoder ||
++            (dedicatedMainVideoOutput && type == MAIN_SCREEN_TYPE && statsLabel == null),
+         framesAtOnce = type == MAIN_SCREEN_TYPE && statsLabel == null && videoPacingDelayMillis > 0,
+         // Keep the experimental MTK mode on the main CarPlay picture only. Mirrors and the
+         // cluster have separate timing and must retain their established decoder configuration.
+--- a/shared/src/main/java/com/shilapi/xcertplay/network/LocalOnlyHotspotManager.kt
++++ b/shared/src/main/java/com/shilapi/xcertplay/network/LocalOnlyHotspotManager.kt
+@@ -5,9 +5,11 @@
+ import android.net.wifi.SoftApConfiguration
+ import android.net.wifi.WifiConfiguration
+ import android.net.wifi.WifiManager
++import android.net.wifi.WifiSsid
+ import android.os.Build
+ import android.os.Handler
+ import android.os.Looper
++import android.util.SparseIntArray
+ import androidx.annotation.RequiresApi
+ import com.shilapi.xcertplay.transport.Iap2WirelessSecurity
+ import java.io.IOException
+@@ -42,6 +44,7 @@
+     private var radioObserver: LocalOnlyHotspotRadioInfo? = null
+     private var stopped = false
+     private var closed = false
++    private var lastPixelInterfaceDiagnostic: String? = null
+ 
+     /**
+      * Starts a LocalOnlyHotspot and waits up to [timeoutMillis] for the live configuration and AP
+@@ -187,8 +190,13 @@
+         if (Build.VERSION.SDK_INT == 33 || Build.VERSION.SDK_INT >= 36) {
+             try {
+                 val builder = SoftApConfiguration.Builder()
+-                SoftApConfiguration.Builder::class.java.getMethod("setSsid", String::class.java)
+-                    .invoke(builder, "DiPlay-${UUID.randomUUID().toString().take(6)}")
++                val requestedSsid = "DiPlay-${UUID.randomUUID().toString().take(6)}"
++                if (Build.VERSION.SDK_INT >= 37) {
++                    builder.setWifiSsid(WifiSsid.fromBytes(requestedSsid.toByteArray(Charsets.UTF_8)))
++                } else {
++                    SoftApConfiguration.Builder::class.java.getMethod("setSsid", String::class.java)
++                        .invoke(builder, requestedSsid)
++                }
+                 SoftApConfiguration.Builder::class.java.getMethod("setPassphrase", String::class.java, Int::class.javaPrimitiveType)
+                     .invoke(builder, UUID.randomUUID().toString().replace("-", "").take(20), SoftApConfiguration.SECURITY_TYPE_WPA2_PSK)
+                 // Request the station's 5 GHz channel, or 36 without a 5 GHz station.
+@@ -196,9 +204,13 @@
+                 // below always use the settled live callback rather than this preference.
+                 @Suppress("DEPRECATION")
+                 val stationFrequency = runCatching { wifiManager.connectionInfo?.frequency }.getOrNull()
+-                val preferredChannel = stationFrequency?.takeIf { it in 5160..5895 }
+-                    ?.let(::wifiFrequencyMhzToChannel) ?: 36
+-                try {
++                // This Pixel/CN firmware rejects low-band GO/AP channels (44 and 36),
++                // while channel 149 has established a verified 5 GHz group on the device.
++                val preferredChannel = if (Build.DEVICE == "caiman") 149 else
++                    stationFrequency?.takeIf { it in 5160..5895 }?.let(::wifiFrequencyMhzToChannel) ?: 36
++                if (Build.VERSION.SDK_INT >= 37) {
++                    builder.setChannels(SparseIntArray().apply { put(SoftApConfiguration.BAND_5GHZ, preferredChannel) })
++                } else try {
+                     SoftApConfiguration.Builder::class.java.getMethod("setChannel", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                         .invoke(builder, preferredChannel, SoftApConfiguration.BAND_5GHZ)
+                 } catch (_: NoSuchMethodException) {
+@@ -215,8 +227,10 @@
+                 if (failure.cause != null && failure.cause !is SecurityException && failure.cause !is UnsupportedOperationException) {
+                     throw IOException("LocalOnlyHotspot custom startup failed", failure.cause)
+                 }
++                onDiagnostic("LocalOnlyHotspot custom configuration unavailable (${failure.cause?.javaClass?.simpleName ?: failure.javaClass.simpleName}); using platform configuration")
+                 // Unsupported firmware retains the ordinary Android-generated AP.
+             } catch (_: SecurityException) {
++                onDiagnostic("LocalOnlyHotspot custom configuration denied; using platform configuration")
+                 // No privileged permission is requested to enable this optional path.
+             }
+         }
+@@ -585,8 +599,18 @@
+         val candidates = interfaces.map { net ->
+             LocalOnlyHotspotInterfacePolicy.Candidate(net.name, net.siteLocalIpv4Addresses(), net.interfaceBssid())
+         }
++        val upstreams = previousUpstreams + upstreamInterfaceNames()
++        if (Build.DEVICE == "caiman") {
++            val summary = "Pixel hotspot interfaces configuredMac=${bssid != null}: " + candidates.joinToString { candidate ->
++                "${candidate.name}(ipv4=${candidate.ipv4.size},mac=${candidate.bssid != null},upstream=${candidate.name in upstreams})"
++            }
++            if (summary != lastPixelInterfaceDiagnostic) {
++                lastPixelInterfaceDiagnostic = summary
++                onDiagnostic(summary)
++            }
++        }
+         val selected = LocalOnlyHotspotInterfacePolicy.select(
+-            candidates, previousAddresses, previousUpstreams + upstreamInterfaceNames(), bssid?.toMacAddressString(),
++            candidates, previousAddresses, upstreams, bssid?.toMacAddressString(),
+         ) ?: return null
+         return interfaces.singleOrNull { it.name == selected.name }
+     }
+@@ -602,6 +626,10 @@
+ 
+     @Suppress("DEPRECATION")
+     private fun upstreamInterfaceNames(): Set<String> = connectivityManager?.allNetworks.orEmpty()
++        // Android 17 publishes the owned hotspot as a LOCAL_NETWORK Network. It is a
++        // downstream AP, not an upstream station; excluding it made wlan2 undiscoverable.
++        .filterNot { network -> Build.VERSION.SDK_INT >= 35 && connectivityManager?.getNetworkCapabilities(network)
++            ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK) == true }
+         .mapNotNull { connectivityManager?.getLinkProperties(it)?.interfaceName }.toSet()
+ 
+     private fun NetworkInterface.siteLocalIpv4Addresses(): Set<String> =
+--- a/shared/src/main/java/com/shilapi/xcertplay/network/WifiScanPauseMain.kt
++++ b/shared/src/main/java/com/shilapi/xcertplay/network/WifiScanPauseMain.kt
+@@ -1,6 +1,7 @@
+ package com.shilapi.xcertplay.network
+ 
+ import android.os.Binder
++import android.os.Build
+ import android.os.Bundle
+ import android.os.IBinder
+ import android.os.Parcel
+@@ -62,6 +63,7 @@
+     private val wifi: Any,
+     listenerType: Class<*>? = runCatching { Class.forName(LISTENER) }.getOrNull(),
+     private val queryTimeoutMillis: Long = 5_000,
++    private val disconnectStationOnPause: Boolean = Build.DEVICE == "caiman",
+ ) {
+     private val methods = wifi.javaClass.methods
+     private val setter: Method? = methods.firstOrNull(::isAutojoinSetter)
+@@ -80,6 +82,15 @@
+             val before = try { read() } catch (denied: SecurityException) { throw denied } catch (_: Exception) { null }
+             if (!enabled && before == false) return WifiScanSwitchResult.ALREADY_OFF
+             call(target, *arguments(target, enabled))
++            // On the Pixel, keeping a station on a different 5 GHz channel interrupted
++            // CarPlay audio and the iAP tunnel. Pause autojoin first, then release only
++            // the station. The owned Wi-Fi Direct group stays up; restore resumes autojoin.
++            if (!enabled && disconnectStationOnPause) {
++                val disconnect = methods.firstOrNull { it.name == "disconnect" &&
++                    it.parameterTypes.contentEquals(arrayOf(String::class.java)) }
++                    ?: return WifiScanSwitchResult.UNKNOWN
++                if (call(disconnect, SHELL_PACKAGE) == false) return WifiScanSwitchResult.UNKNOWN
++            }
+         } catch (_: SecurityException) {
+             // Every release checks the caller before it changes anything.
+             return WifiScanSwitchResult.DENIED
+@@ -117,9 +128,9 @@
+         return if (done.await(queryTimeoutMillis, TimeUnit.MILLISECONDS)) answer.get() else null
+     }
+ 
+-    private fun call(method: Method, vararg args: Any) {
++    private fun call(method: Method, vararg args: Any): Any? {
+         try {
+-            method.invoke(wifi, *args)
++            return method.invoke(wifi, *args)
+         } catch (failure: InvocationTargetException) {
+             throw failure.targetException
+         }
+--- a/shared/src/main/java/com/shilapi/xcertplay/orchestration/CarPlayController.kt
++++ b/shared/src/main/java/com/shilapi/xcertplay/orchestration/CarPlayController.kt
+@@ -2960,6 +2960,9 @@
+ 
+     private fun controlLoopTimeoutMillis(): Long = when {
+         config.transport == CarPlayTransport.WIRED -> Iap2WiredControlClient.NO_TIMEOUT_MILLIS
++        // A stale Pixel/iPhone handshake used to wait five minutes before recovery.
++        // The authenticated loop already extends this deadline once frames are rendered.
++        Build.DEVICE == "caiman" -> 60_000L
+         config.locationReportingEnabled -> LOCATION_CONTROL_LOOP_TIMEOUT_MILLIS
+         // Identification/authentication remain bounded. The bootstrap loop can extend this
+         // deadline only once this generation has actually rendered a CarPlay frame.
+--- a/shared/src/test/java/com/shilapi/xcertplay/airplay/AirPlayDisplaySettingsTest.kt
++++ b/shared/src/test/java/com/shilapi/xcertplay/airplay/AirPlayDisplaySettingsTest.kt
+@@ -4,6 +4,15 @@
+ import org.junit.Test
+ 
+ class AirPlayDisplaySettingsTest {
++    @Test
++    fun unsupportedRatesAreClampedToSixty() {
++        assertEquals(60, AirPlayDisplaySettings.DEFAULT_FPS)
++        assertEquals(60, AirPlayDisplaySettings.sanitizeFps(90))
++        assertEquals(60, AirPlayDisplaySettings.sanitizeFps(120))
++        assertEquals(60, AirPlayDisplaySettings.sanitizeFps(240))
++        assertEquals(6, AirPlayDisplaySettings.fpsProgress(120))
++    }
++
+     @Test
+     fun maximumObservedWidthScalesPhysicalSizeWithCurrentActivityWidth() {
+         val size = AirPlayDisplaySettings.resolvePhysicalSizeMm(
+--- a/shared/src/test/java/com/shilapi/xcertplay/airplay/AirPlayInfoPlistTest.kt
++++ b/shared/src/test/java/com/shilapi/xcertplay/airplay/AirPlayInfoPlistTest.kt
+@@ -9,6 +9,17 @@
+ import org.junit.Test
+ 
+ class AirPlayInfoPlistTest {
++    @Test
++    fun unsupported120RequestIsAdvertisedAsSixty() {
++        val config = AirPlayConfig(
++            deviceName = "Pixel test", deviceId = "02:00:00:00:00:02", btMac = "02:00:00:00:00:02",
++            sourceVersion = "366.0",
++            main = AirPlayDisplayConfig(widthPixels = 1468, heightPixels = 768, fps = 120),
++        )
++        val display = (AirPlayInfoPlist.build(config)["displays"] as List<*>).single() as Map<*, *>
++        assertEquals(60, display["maxFPS"])
++    }
++
+     @Test
+     fun bothDisplaysDeclareAutomaticAppearanceAtConnection() {
+         val config = AirPlayConfig(
+--- a/shared/src/test/java/com/shilapi/xcertplay/media/VideoOutputThreadTest.kt
++++ b/shared/src/test/java/com/shilapi/xcertplay/media/VideoOutputThreadTest.kt
+@@ -47,10 +47,15 @@
+         Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+     }
+ 
+-    @Test fun theOutputThreadRendersFramesAndStopsWithTheDecoder() {
++    @Test fun theOutputThreadRendersFramesAndStopsWithTheDecoder() = outputThreadLifecycle(vendor = true)
++
++    @Test fun independentMainOutputRendersAndReleasesWithoutVendorTuning() = outputThreadLifecycle(vendor = false)
++
++    private fun outputThreadLifecycle(vendor: Boolean) {
+         val reports = CopyOnWriteArrayList<String>()
+         val rendered = CountDownLatch(1)
+-        val sink = AndroidMediaSink(surface = null, vendorLowLatencyDecoder = true)
++        val sink = AndroidMediaSink(surface = null, vendorLowLatencyDecoder = vendor,
++            dedicatedMainVideoOutput = !vendor)
+         sink.setVideoDiagnosticHandler(MAIN) { message ->
+             reports += message
+             if (message == "first frame rendered") rendered.countDown()
+--- a/shared/src/test/java/com/shilapi/xcertplay/network/WifiAutojoinSwitchTest.kt
++++ b/shared/src/test/java/com/shilapi/xcertplay/network/WifiAutojoinSwitchTest.kt
+@@ -29,7 +29,7 @@
+         fun allowAutojoinGlobal(choice: Boolean) { allowed = choice }
+     }
+ 
+-    class Android14Wifi(var allowed: Boolean = true) {
++    open class Android14Wifi(var allowed: Boolean = true) {
+         var ignoreChanges = false
+         var deny = false
+         var answer = true
+@@ -56,6 +56,37 @@
+                 data.recycle()
+             }
+         }
++    }
++
++    class PixelWifi : Android14Wifi() {
++        var disconnects = 0
++        var acceptDisconnect = true
++        fun disconnect(packageName: String): Boolean {
++            assertEquals("com.android.shell", packageName)
++            assertEquals(false, allowed)
++            disconnects++
++            return acceptDisconnect
++        }
++    }
++
++    @Test fun pixelPausesAutojoinBeforeDisconnectingTheStationAndRestoresWithoutDisconnecting() {
++        val wifi = PixelWifi()
++        val switch = WifiAutojoinSwitch(wifi, BooleanListener::class.java,
++            queryTimeoutMillis = 200, disconnectStationOnPause = true)
++        assertEquals(WifiScanSwitchResult.DONE, switch.set(false))
++        assertEquals(1, wifi.disconnects)
++        assertEquals(WifiScanSwitchResult.DONE, switch.set(true))
++        assertTrue(wifi.allowed)
++        assertEquals(1, wifi.disconnects)
++    }
++
++    @Test fun pixelDoesNotClaimSuccessWhenTheStationDisconnectIsRefused() {
++        val wifi = PixelWifi().apply { acceptDisconnect = false }
++        val switch = WifiAutojoinSwitch(wifi, BooleanListener::class.java,
++            queryTimeoutMillis = 200, disconnectStationOnPause = true)
++        assertEquals(WifiScanSwitchResult.UNKNOWN, switch.set(false))
++        assertEquals(WifiScanSwitchResult.DONE, switch.set(true))
++        assertTrue(wifi.allowed)
+     }
+ 
+     private fun switch(wifi: Any) = WifiAutojoinSwitch(wifi, BooleanListener::class.java, queryTimeoutMillis = 200)
+--- a/shared/src/test/java/com/shilapi/xcertplay/orchestration/CarPlayControllerFirstFrameTest.kt
++++ b/shared/src/test/java/com/shilapi/xcertplay/orchestration/CarPlayControllerFirstFrameTest.kt
+@@ -9,10 +9,29 @@
+ import org.robolectric.RobolectricTestRunner
+ import org.robolectric.RuntimeEnvironment
+ import org.robolectric.annotation.Config
++import org.robolectric.shadows.ShadowBuild
+ 
+ @RunWith(RobolectricTestRunner::class)
+ @Config(sdk = [29], manifest = Config.NONE)
+ class CarPlayControllerFirstFrameTest {
++    @Test fun pixelWirelessStartupIsBoundedWhileWiredControlRemainsPersistent() {
++        ShadowBuild.setDevice("caiman")
++        val wireless = controller(mutableListOf(), CarPlayTransport.WIRELESS)
++        val wired = controller(mutableListOf())
++        val method = CarPlayController::class.java.getDeclaredMethod("controlLoopTimeoutMillis")
++            .apply { isAccessible = true }
++        try {
++            assertEquals(60_000L, method.invoke(wireless))
++            assertEquals(Long.MAX_VALUE, method.invoke(wired))
++            ShadowBuild.setDevice("other")
++            assertEquals(300_000L, method.invoke(wireless))
++        } finally {
++            wireless.close(); wired.close()
++            assertTrue(wireless.awaitClosed(2_000))
++            assertTrue(wired.awaitClosed(2_000))
++        }
++    }
++
+     @Test fun wiredMainFrameReachesTheHostButRetiredSessionsDoNot() {
+         val frames = mutableListOf<AirPlaySession>()
+         val controller = controller(frames)
+@@ -37,10 +56,10 @@
+         }
+     }
+ 
+-    private fun controller(frames: MutableList<AirPlaySession>) = CarPlayController(
++    private fun controller(frames: MutableList<AirPlaySession>, transport: CarPlayTransport = CarPlayTransport.WIRED) = CarPlayController(
+         RuntimeEnvironment.getApplication(),
+         CarPlayRuntimeConfig(
+-            mfiTarget = MfiTarget.LOCAL, transport = CarPlayTransport.WIRED,
++            mfiTarget = MfiTarget.LOCAL, transport = transport,
+             identification = Iap2IdentificationConfig(name = "test", modelIdentifier = "test", manufacturer = "test",
+                 serialNumber = "test", firmwareVersion = "1", hardwareVersion = "1", carPlayUsbInterfaceNumber = 3),
+         ),

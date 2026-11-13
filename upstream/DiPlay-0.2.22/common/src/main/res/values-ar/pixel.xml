@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_pixel_hotspot">نقطة اتصال Pixel بتردد 5 GHz (تجريبي)</string>
+    <string name="settings_pixel_hotspot_description">ينشئ التطبيق شبكة CarPlay مؤقتة بتردد 5 GHz ويغلقها عند قطع الاتصال. يسري بعد إعادة الاتصال.</string>
+</resources>
